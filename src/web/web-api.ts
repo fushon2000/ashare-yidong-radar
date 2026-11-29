@@ -12,7 +12,7 @@ import { MarketDataProvider } from '../main/data/provider'
 import { EastmoneySource } from '../main/data/eastmoney'
 import { TencentSource } from '../main/data/tencent'
 import { searchHitFromCode } from '../main/data/symbols'
-import { inferBoard, normalizeCode } from '../shared/engine/rules'
+import { decodeUnicodeEscapes, inferBoard, normalizeCode } from '../shared/engine/rules'
 
 /**
  * 网页版（PWA）的 window.api 实现。
@@ -96,11 +96,15 @@ function readState(): PersistedState {
     const parsed = JSON.parse(raw) as PersistedState
     // 旧数据可能含已删除的 groups / groupId：一律忽略，按 code 去重保留股票。
     const seen = new Set<string>()
+    // 旧版本搜索存进去的 \uXXXX 转义名（如 002579）在这里修回中文。
     const stocks = (parsed.stocks ?? []).filter((stock) => {
       if (!stock || typeof stock.code !== 'string' || seen.has(stock.code)) return false
       seen.add(stock.code)
       return true
-    })
+    }).map((stock) => ({
+      ...stock,
+      name: typeof stock.name === 'string' ? decodeUnicodeEscapes(stock.name) : stock.name
+    }))
     return {
       version: DEFAULT_STATE.version,
       stocks,

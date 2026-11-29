@@ -19,6 +19,7 @@ import type {
 } from '../../../shared/types'
 import { DEFAULT_SETTINGS, DEFAULT_STATE } from '../../../shared/types'
 import {
+  decodeUnicodeEscapes,
   normalizeCode,
   severeCountFor,
   thresholdSetFor
@@ -125,7 +126,8 @@ function normalizeState(state: PersistedState): PersistedState {
     return true
   }).map((stock, index) => ({
     code: stock.code,
-    name: typeof stock.name === 'string' ? stock.name : stock.code,
+    // 旧版本搜索存进去的 \uXXXX 转义名（如 002579）在这里修回中文，下次保存即写回。
+    name: typeof stock.name === 'string' ? decodeUnicodeEscapes(stock.name) : stock.code,
     order: Number.isFinite(stock.order) ? stock.order : index,
     note: typeof stock.note === 'string' ? stock.note : undefined
   }))
@@ -429,7 +431,8 @@ export function AppProvider({ children }: { children: ReactNode }): React.JSX.El
     const maxOrder = Math.max(-1, ...stocksRef.current.map((stock) => stock.order))
     const entry: StockEntry = {
       code,
-      name: hit.name,
+      // 搜索结果的名字可能仍含字面量 \uXXXX 转义，存之前先解码。
+      name: decodeUnicodeEscapes(hit.name),
       order: maxOrder + 1
     }
     setStocks((current) => [...current, entry])
