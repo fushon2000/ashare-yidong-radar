@@ -88,6 +88,35 @@ function resolveQuoteDate(quote: Quote, bars: DailyBar[]): void {
   quote.tradeDate = today
 }
 
+/** 盘口字段只在腾讯报价里有；东财报价缺失时，由后备源补齐缺失项，不覆盖已有值。 */
+const DEPTH_FIELDS = [
+  'volume',
+  'amount',
+  'bid1Price',
+  'bid1Volume',
+  'ask1Price',
+  'ask1Volume',
+  'turnoverRate',
+  'limitUp',
+  'limitDown',
+  'volumeRatio',
+  'avgPrice',
+  'floatMarketCap',
+  'totalMarketCap'
+] as const
+
+function hasDepthFields(quote: Quote | undefined): boolean {
+  return !!quote && quote.volume != null && quote.limitUp != null && quote.bid1Volume != null
+}
+
+function mergeDepthFields(base: Quote, extra: Quote): Quote {
+  const merged = { ...base }
+  for (const key of DEPTH_FIELDS) {
+    if (merged[key] == null && extra[key] != null) merged[key] = extra[key]
+  }
+  return merged
+}
+
 export class MarketDataProvider {
   private readonly sources: MarketSource[]
 
@@ -133,15 +162,27 @@ export class MarketDataProvider {
   async getQuotes(codes: string[], indexCodes: Set<string> = new Set()): Promise<Record<string, Quote>> {
     const normalized = [...new Set(codes.map(normalizeCode).filter((code) => isSupportedCode(code) || indexCodes.has(code)))]
     if (normalized.length === 0) return {}
+    const quotes: Record<string, Quote> = {}
     let lastError: unknown = null
     for (const source of this.activeSources()) {
       try {
-        return await source.getQuotes(normalized, indexCodes)
+        const got = await source.getQuotes(normalized, indexCodes)
+        for (const [code, quote] of Object.entries(got)) {
+          const existing = quotes[code]
+          quotes[code] = existing ? mergeDepthFields(existing, quote) : quote
+        }
       } catch (error) {
         lastError = error
       }
+      // 所有个股都有盘口字段了就不用再问下一个源；指数不参与判断（指数报价本无盘口字段）。
+      // 单个源模式下这里只有一个源。
+      const stockCodes = normalized.filter((code) => !indexCodes.has(code))
+      if (stockCodes.every((code) => hasDepthFields(quotes[code]))) break
     }
-    throw new Error(`实时报价获取失败：${lastError instanceof Error ? lastError.message : '网络不可用'}`)
+    if (Object.keys(quotes).length === 0) {
+      throw new Error(`实时报价获取失败：${lastError instanceof Error ? lastError.message : '网络不可用'}`)
+    }
+    return quotes
   }
 
   private async getKline(

@@ -12,13 +12,21 @@ interface TencentKlineResponse {
   }>
 }
 
-function parseTencentQuote(key: string, raw: string): Quote | null {
+export function parseTencentQuote(key: string, raw: string): Quote | null {
   const parts = raw.split('~')
   if (parts.length < 35) return null
   const price = Number(parts[3])
   const prevClose = Number(parts[4])
   if (!(price > 0) || !(prevClose > 0)) return null
   const code = codeFromTencentKey(key)
+  // 盘口字段下标按腾讯 qt.gtimg.cn 实测串核对（样本：002771 2026-11-27 收盘）：
+  // [6] 成交量（手） [9]/[10] 买一价/量 [19]/[20] 卖一价/量 [37] 成交额（万元）
+  // [38] 换手率 [44] 流通市值（亿元） [45] 总市值（亿元） [47] 涨停价 [48] 跌停价
+  // [49] 量比 [51] 均价；缺失或非法时留空，由调用方按东财等源补齐或忽略。
+  const num = (index: number): number | undefined => {
+    const value = Number(parts[index])
+    return Number.isFinite(value) && value > 0 ? value : undefined
+  }
   return {
     code,
     name: parts[1] || code,
@@ -30,7 +38,20 @@ function parseTencentQuote(key: string, raw: string): Quote | null {
     change: Number(parts[31]) || price - prevClose,
     changePct: Number(parts[32]) || ((price / prevClose) - 1) * 100,
     timestamp: Date.now(),
-    source: 'tencent'
+    source: 'tencent',
+    volume: num(6),
+    amount: num(37),
+    bid1Price: num(9),
+    bid1Volume: num(10),
+    ask1Price: num(19),
+    ask1Volume: num(20),
+    turnoverRate: num(38),
+    floatMarketCap: num(44),
+    totalMarketCap: num(45),
+    limitUp: num(47),
+    limitDown: num(48),
+    volumeRatio: num(49),
+    avgPrice: num(51)
   }
 }
 

@@ -10,7 +10,10 @@ import {
 } from 'react'
 import type {
   AppSettings,
+  AuctionSnapshot,
   CountState,
+  LimitEvent,
+  LimitUpState,
   PersistedState,
   SearchHit,
   StockEntry,
@@ -31,6 +34,8 @@ import {
   severeUtilization
 } from '../../../shared/engine/series'
 import { countStateOf } from '../../../shared/engine/counting'
+import { nextAuction, nextLimitUp } from '../../../shared/engine/intraday'
+import { fmtTime } from '../../../shared/engine/format'
 
 export type AppMode = 'live' | 'history'
 export type ToastKind = 'info' | 'success' | 'error'
@@ -70,6 +75,10 @@ interface AppContextValue {
   selectedCode: string | null
   views: Record<string, StockView>
   metrics: Record<string, StockMetric>
+  /** 当日集合竞价快照（按代码），只在内存里 */
+  auctions: Record<string, AuctionSnapshot>
+  /** 当日涨停封单状态（按代码），只在内存里 */
+  limitStates: Record<string, LimitUpState>
   simulation: SimulationState
   mode: AppMode
   historyDate: string | null
@@ -145,6 +154,8 @@ export function AppProvider({ children }: { children: ReactNode }): React.JSX.El
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS)
   const [selectedCode, setSelectedCode] = useState<string | null>(null)
   const [views, setViews] = useState<Record<string, StockView>>({})
+  const [auctions, setAuctions] = useState<Record<string, AuctionSnapshot>>({})
+  const [limitStates, setLimitStates] = useState<Record<string, LimitUpState>>({})
   const [simulation, setSimulationState] = useState<SimulationState>({
     todayPct: null,
     indexPct: null,
@@ -160,8 +171,12 @@ export function AppProvider({ children }: { children: ReactNode }): React.JSX.El
   const stocksRef = useRef<StockEntry[]>([])
   const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS)
   const viewsRef = useRef<Record<string, StockView>>({})
+  const auctionsRef = useRef<Record<string, AuctionSnapshot>>({})
+  const limitStatesRef = useRef<Record<string, LimitUpState>>({})
   const simRef = useRef<SimulationState>(simulation)
   const alertRef = useRef(new Map<string, { severe: boolean; lastNotified: number }>())
+  const limitAlertRef = useRef(new Map<string, number>())
+  const limitNotifiedRef = useRef(new Map<string, number>())
   const loadingRef = useRef(new Set<string>())
   const bootRef = useRef(false)
   const toastIdRef = useRef(0)
@@ -170,6 +185,8 @@ export function AppProvider({ children }: { children: ReactNode }): React.JSX.El
   useEffect(() => { stocksRef.current = stocks }, [stocks])
   useEffect(() => { settingsRef.current = settings }, [settings])
   useEffect(() => { viewsRef.current = views }, [views])
+  useEffect(() => { auctionsRef.current = auctions }, [auctions])
+  useEffect(() => { limitStatesRef.current = limitStates }, [limitStates])
   useEffect(() => { simRef.current = simulation }, [simulation])
 
   const toast = useCallback((message: string, kind: ToastKind = 'info') => {
@@ -210,6 +227,17 @@ export function AppProvider({ children }: { children: ReactNode }): React.JSX.El
         ...current,
         [code]: { snapshot, loading: false, error: null, loadedAt: Date.now() }
       }))
+      // 直接输 6 位代码添加的股票，列表里存的名字就是代码本身；快照的
+      // instrument.name 是行情返回的真名，顺手回填（保存 effect 会写回）。
+      // 只有名字缺失或等于代码的行才回填，搜索加进来的真名不动。
+      const realName = snapshot.instrument.name
+      if (realName && realName !== code) {
+        setStocks((current) => {
+          const row = current.find((stock) => stock.code === code)
+          if (!row || (row.name && row.name !== code)) return current
+          return current.map((stock) => (stock.code === code ? { ...stock, name: realName } : stock))
+        })
+      }
       if (selectedRef.current === code && !simRef.current.locked) {
         setSimulationState((current) => ({
           ...current,
@@ -269,6 +297,26 @@ export function AppProvider({ children }: { children: ReactNode }): React.JSX.El
         }
         return next
       })
+      // 集合竞价与涨停封单：每次报价轮询推进一次（纯函数，见 intraday.ts）。
+      // 报价里没有涨停价时（东财源），用昨收 × (1 + 涨跌幅限制）估算。
+      const now = new Date()
+      const nextAuctions: Record<string, AuctionSnapshot> = {}
+      const nextLimits: Record<string, LimitUpState> = {}
+      for (const [code, quote] of Object.entries(quotes)) {
+        const auction = nextAuction(auctionsRef.current[code] ?? null, quote, now)
+        if (auction) nextAuctions[code] = auction
+        const instrument = viewsRef.current[code]?.snapshot?.instrument
+        const limitUp = quote.limitUp ??
+          (instrument ? Math.round(quote.prevClose * (1 + instrument.limitPct / 100) * 100) / 100 : null)
+        const limit = nextLimitUp(limitStatesRef.current[code] ?? null, quote, limitUp, now)
+        if (limit) nextLimits[code] = limit.state
+      }
+      if (Object.keys(nextAuctions).length > 0) {
+        setAuctions((current) => ({ ...current, ...nextAuctions }))
+      }
+      if (Object.keys(nextLimits).length > 0) {
+        setLimitStates((current) => ({ ...current, ...nextLimits }))
+      }
     } catch (error) {
       if (!silent) {
         const message = error instanceof Error ? error.message : '刷新报价失败'
@@ -412,6 +460,33 @@ export function AppProvider({ children }: { children: ReactNode }): React.JSX.El
     }
   }, [metrics, settings.alertEnabled, settings.alertCooldownMs, stocks, views])
 
+  // 炸板 / 回封提醒：只在封板状态翻转时推；首次封板只在页面内显示，不推
+  // （避免开盘批量封板刷屏）。提醒开关关闭期间的事件直接记为已读，重开不补推。
+  useEffect(() => {
+    for (const stock of stocks) {
+      const state = limitStates[stock.code]
+      if (!state) continue
+      const notified = limitNotifiedRef.current.get(stock.code) ?? 0
+      const fresh = state.events.slice(notified)
+      limitNotifiedRef.current.set(stock.code, state.events.length)
+      if (!settings.alertEnabled) continue
+      for (const event of fresh) {
+        if (event.type === 'sealed') continue
+        if (Date.now() - (limitAlertRef.current.get(stock.code) ?? 0) < settings.alertCooldownMs) continue
+        const name = views[stock.code]?.snapshot?.instrument.name ?? stock.name
+        const time = fmtTime(event.at)
+        void window.api.notify.show({
+          title: event.type === 'broken' ? `${name} 炸板` : `${name} 回封涨停`,
+          body: event.type === 'broken'
+            ? `${time} 从涨停回落，现价 ¥${event.price.toFixed(2)}，请核对行情。`
+            : `${time} 重新封住涨停，现价 ¥${event.price.toFixed(2)}。`,
+          code: stock.code
+        })
+        limitAlertRef.current.set(stock.code, Date.now())
+      }
+    }
+  }, [limitStates, settings.alertEnabled, settings.alertCooldownMs, stocks, views])
+
   const selectedStock = useMemo(
     () => stocks.find((stock) => stock.code === selectedCode) ?? null,
     [stocks, selectedCode]
@@ -447,6 +522,16 @@ export function AppProvider({ children }: { children: ReactNode }): React.JSX.El
     const next = stocksRef.current.filter((stock) => stock.code !== code)
     setStocks(next)
     setViews((current) => {
+      const copy = { ...current }
+      delete copy[code]
+      return copy
+    })
+    setAuctions((current) => {
+      const copy = { ...current }
+      delete copy[code]
+      return copy
+    })
+    setLimitStates((current) => {
       const copy = { ...current }
       delete copy[code]
       return copy
@@ -565,6 +650,8 @@ export function AppProvider({ children }: { children: ReactNode }): React.JSX.El
     selectedCode,
     views,
     metrics,
+    auctions,
+    limitStates,
     simulation,
     mode,
     historyDate,
