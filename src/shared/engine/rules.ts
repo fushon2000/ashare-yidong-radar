@@ -40,6 +40,21 @@ export const BOARD_LABELS: Record<Board, string> = {
   STAR: '科创板'
 }
 
+/**
+ * 把字面量 `\uXXXX` 转义序列解码成中文。
+ *
+ * 腾讯 smartbox 有时会把部分股票名以 `\u4e2d\u4eac\u7535\u5b50` 这种形式返回：
+ * 走 fetch 拿到的原始文本里它是 6 个普通字符，不会被 JS 解析器自动解码，
+ * 原样存进去页面就显示乱码。已是正常中文时原样返回；连续的代理对
+ * （如 `\uD83D\uDE00`）按码元逐个还原，拼起来仍是正确字符。
+ */
+export function decodeUnicodeEscapes(input: string): string {
+  if (!input || !input.includes('\\u')) return input
+  return input.replace(/\\u([0-9a-fA-F]{4})/g, (_match, hex: string) =>
+    String.fromCharCode(Number.parseInt(hex, 16))
+  )
+}
+
 export function normalizeCode(input: string): string {
   return input
     .trim()
@@ -106,14 +121,16 @@ export function buildInstrument(
   if (!board) {
     throw new Error(`暂不支持该代码所属板块：${code}`)
   }
+  // 搜索返回的名字可能含字面量 \uXXXX 转义，先解码再用（ST 判断也依赖解码后的名字）。
+  const decodedName = decodeUnicodeEscapes(name)
   const benchmarkCode = benchmarkCodeFor(board, settings)
   return {
     code: normalized,
-    name: name || normalized,
+    name: decodedName || normalized,
     board,
     market: marketForBoard(board),
-    isST: isSTName(name),
-    limitPct: limitPctFor(normalized, board, name),
+    isST: isSTName(decodedName),
+    limitPct: limitPctFor(normalized, board, decodedName),
     benchmarkCode,
     benchmarkName: benchmarkNameFor(benchmarkCode)
   }

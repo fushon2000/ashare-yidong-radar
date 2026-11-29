@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs'
 import { dirname } from 'node:path'
 import type { PersistedState } from '../shared/types'
 import { DEFAULT_SETTINGS, DEFAULT_STATE } from '../shared/types'
-import { isSupportedCode } from '../shared/engine/rules'
+import { decodeUnicodeEscapes, isSupportedCode } from '../shared/engine/rules'
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
@@ -24,7 +24,8 @@ function normalizeState(input: Partial<PersistedState> | null): PersistedState {
         )
         .map((stock, index) => ({
           code: stock.code,
-          name: typeof stock.name === 'string' ? stock.name : stock.code,
+          // 旧版本搜索存进去的 \uXXXX 转义名（如 002579）在这里修回中文。
+          name: typeof stock.name === 'string' ? decodeUnicodeEscapes(stock.name) : stock.code,
           order: Number.isFinite(stock.order) ? stock.order : index,
           note: typeof stock.note === 'string' ? stock.note : undefined
         }))
