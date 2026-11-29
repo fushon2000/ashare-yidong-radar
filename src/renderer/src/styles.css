@@ -2561,3 +2561,106 @@ summary:focus-visible {
   .history-head,
   .history-row { grid-template-columns: 84px 1fr 1fr 66px 66px 72px; font-size: 11px; }
 }
+
+/* ---------- 集合竞价 / 涨停封单 ---------- */
+
+.intraday-panel {
+  margin-top: 12px;
+}
+
+.intraday-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.intraday-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  background: var(--card-soft);
+  border: 1px solid var(--border);
+}
+
+.intraday-label {
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.intraday-value {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.intraday-sub {
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.intraday-sub.warn {
+  color: var(--amber);
+}
+
+.intraday-sub.hit {
+  color: var(--up);
+  font-weight: 600;
+}
+
+.event-list {
+  margin-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.event-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.event-row:last-child {
+  border-bottom: none;
+}
+
+.event-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.event-tag.sealed,
+.event-tag.resealed {
+  border: 1px solid var(--up);
+  background: var(--up-soft);
+  color: var(--up);
+}
+
+.event-tag.broken {
+  border: 1px solid var(--down);
+  background: var(--down-soft);
+  color: var(--down);
+}
+
+.event-time {
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.event-price {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.event-note {
+  color: var(--text-3);
+  font-size: 12px;
+}

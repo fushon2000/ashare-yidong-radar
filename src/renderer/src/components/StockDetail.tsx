@@ -16,6 +16,8 @@ import { DeviationCard } from './DeviationCard'
 import { OutlookTable } from './OutlookTable'
 import { HistoryPanel } from './HistoryPanel'
 import { SimulationPanel } from './SimulationPanel'
+import { AuctionPanel } from './AuctionPanel'
+import { LimitUpPanel } from './LimitUpPanel'
 import { TrendChart, type TrendPoint } from './TrendChart'
 import { AlertIcon, HistoryIcon, PlusIcon, RefreshIcon, SparkIcon } from './Icons'
 
@@ -121,7 +123,9 @@ function SnapshotView({ snapshot }: { snapshot: StockSnapshot }): React.JSX.Elem
     setHistoryDate,
     setMode,
     loadSnapshot,
-    toast
+    toast,
+    auctions,
+    limitStates
   } = useApp()
 
   const thresholds = useMemo(
@@ -204,6 +208,13 @@ function SnapshotView({ snapshot }: { snapshot: StockSnapshot }): React.JSX.Elem
   const lastBarDate = snapshot.bars[snapshot.bars.length - 1]?.date
   const stale = snapshot.stale || (!!snapshot.quote.tradeDate && !!lastBarDate && snapshot.quote.tradeDate !== lastBarDate)
 
+  // 集合竞价面板：当日测算表（outlook）第 0 日的触发价；涨停封单面板：实时报价 + 封单状态。
+  const day0 = outlook.days.find((item) => item.day === 0)
+  const auction = auctions[snapshot.instrument.code] ?? null
+  const limitState = limitStates[snapshot.instrument.code] ?? null
+  const limitUp = snapshot.quote.limitUp ??
+    Math.round(snapshot.quote.prevClose * (1 + snapshot.instrument.limitPct / 100) * 100) / 100
+
   return (
     <div className="detail-content">
       <div className="detail-head">
@@ -278,6 +289,17 @@ function SnapshotView({ snapshot }: { snapshot: StockSnapshot }): React.JSX.Elem
         <DeviationCard window={10} data={displayWindows.find((item) => item.window === 10)} historical={mode === 'history'} price={displayPrice} />
         <DeviationCard window={30} data={displayWindows.find((item) => item.window === 30)} historical={mode === 'history'} price={displayPrice} />
       </div>
+
+      {mode === 'live' && (
+        <>
+          <AuctionPanel
+            auction={auction}
+            cell10={day0?.severe.find((item) => item.window === 10) ?? null}
+            cell30={day0?.severe.find((item) => item.window === 30) ?? null}
+          />
+          <LimitUpPanel limitState={limitState} quote={snapshot.quote} limitUp={limitUp} />
+        </>
+      )}
 
       {mode === 'live' && (
         <SimulationPanel

@@ -40,6 +40,73 @@ export interface Quote {
   tradeDate?: string
   source: string
   stale?: boolean
+  /** 当日成交量（手），仅腾讯报价提供 */
+  volume?: number
+  /** 当日成交额（万元），仅腾讯报价提供 */
+  amount?: number
+  /** 买一价 / 买一量（手），仅腾讯报价提供 */
+  bid1Price?: number
+  bid1Volume?: number
+  /** 卖一价 / 卖一量（手），仅腾讯报价提供 */
+  ask1Price?: number
+  ask1Volume?: number
+  /** 换手率（%），仅腾讯报价提供 */
+  turnoverRate?: number
+  /** 涨停价 / 跌停价，仅腾讯报价提供 */
+  limitUp?: number
+  limitDown?: number
+  /** 量比，仅腾讯报价提供 */
+  volumeRatio?: number
+  /** 均价，仅腾讯报价提供 */
+  avgPrice?: number
+  /** 流通市值（亿元）/ 总市值（亿元），仅腾讯报价提供 */
+  floatMarketCap?: number
+  totalMarketCap?: number
+}
+
+/** 集合竞价快照：9:15–9:25 实时抓取，9:25 定格；9:30 后打开页面时用开盘价推算 */
+export interface AuctionSnapshot {
+  code: string
+  /** 竞价价（9:30 后打开页面时为开盘价） */
+  price: number
+  changePct: number
+  /** 竞价量（手）；9:30 后打开页面时无法单独获取，为 null */
+  volume: number | null
+  volumeRatio: number | null
+  capturedAt: number
+  /** 交易日（上海，YYYY-MM-DD） */
+  date: string
+  /** 9:25 是否已定格 */
+  final: boolean
+}
+
+export type LimitEventType = 'sealed' | 'broken' | 'resealed'
+
+export interface LimitEvent {
+  type: LimitEventType
+  /** 发生时间（ms） */
+  at: number
+  price: number
+  /** 事件发生时的买一量（手），仅封板/回封时有 */
+  bid1Volume?: number
+}
+
+/** 当日涨停封单状态：只在内存里，不持久化 */
+export interface LimitUpState {
+  code: string
+  atLimit: boolean
+  /** 本次封板开始时间（ms），未封板时为 null */
+  since: number | null
+  /** 最新封单量（手），未封板时为 null */
+  sealedVolume: number | null
+  /** 最新封单金额（万元），未封板时为 null */
+  sealedAmount: number | null
+  /** 上一轮询的封单量（手），用于算封单趋势 */
+  prevSealedVolume: number | null
+  /** 当日封板 / 炸板 / 回封事件 */
+  events: LimitEvent[]
+  /** 交易日（上海，YYYY-MM-DD） */
+  date: string
 }
 
 export interface DailyBar {
